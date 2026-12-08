@@ -1,0 +1,9 @@
+pandas>=2.0
+yahoo_fantasy_api>=2.9
+yahoo_oauth>=2.0
+nba_api>=1.4
+gspread>=6.0
+gspread_dataframe>=3.3
+google-auth>=2.0
+openpyxl>=3.1
+pytest>=8.0
