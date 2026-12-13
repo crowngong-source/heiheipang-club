@@ -90,7 +90,7 @@ def main(argv=None):
     matched, unmatched = match_players(rosters.yahoo_name.tolist(), nba_players, aliases)
     print(f"   成功 {len(matched)}、待確認 {len(unmatched)}")
 
-    print("3/5 抓取 NBA 逐場數據（有快取者略過）...")
+    print("3/5 讀取 NBA 逐場數據（快照）..." if args.snapshot else "3/5 抓取 NBA 逐場數據（有快取者略過）...")
     logs, errors = [], []
     for i, (yname, m) in enumerate(matched.items(), 1):
         try:
