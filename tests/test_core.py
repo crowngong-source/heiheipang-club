@@ -281,3 +281,12 @@ def test_TC27_bbref_stops_on_429(monkeypatch):
     monkeypatch.setattr(bbref_client, "MIN_INTERVAL", 0)
     with pytest.raises(bbref_client.RateLimited):
         bbref_client._get("https://www.basketball-reference.com/x")
+
+
+def test_TC28_trade_accepts_yahoo_or_unaccented_names():
+    raw = load_fixture_raw()
+    exact = build_report(raw, trade_request={"team": "黑黑胖隊", "send": ["Tommy Reyes"], "receive": ["Andre Holt"]})
+    loose = build_report(raw, trade_request={"team": "黑黑胖隊", "send": ["tommy reyes"], "receive": ["andre holt"]})
+    assert exact["交易評估"].equals(loose["交易評估"])
+    via_yahoo = build_report(raw, trade_request={"team": "黑黑胖隊", "send": ["Nicolas Avery"], "receive": ["Andre Holt"]})
+    assert "錯誤" not in via_yahoo["交易評估"].columns          # Yahoo 名字 Nicolas Avery → NBA 名字 Nic Avery

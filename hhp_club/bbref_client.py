@@ -4,19 +4,19 @@ NBA 官網（stats.nba.com）常封鎖 Colab 等雲端主機，因此預設改�
 https://www.basketball-reference.com 讀取，輸出欄位與 nba_client 完全相同，分析程式不用改。
 
 使用規則：Sports Reference 限制每分鐘最多 20 次請求，超過會被封鎖 1 小時。
-本模組每次請求至少間隔 3.5 秒，並把結果快取在 cache/bbref-<賽季>/，同一天重跑不會重抓；
+本模組每次請求至少間隔 3.5 秒，並把結果快取在 cache/bbref-<賽季>/，12 小時內重跑不會重抓；
 一旦收到 429（請求過多）就立刻停止，不重試，避免封鎖時間延長。
 """
 import os
 import re
 import time
-from datetime import date
 
 import pandas as pd
 
 BASE = "https://www.basketball-reference.com"
 HEADERS = {"User-Agent": "heiheipang-club/1.0 (student fantasy-basketball project)"}
 MIN_INTERVAL = 3.5            # 秒；20 次／分鐘 = 3 秒一次，多留一點餘裕
+CACHE_HOURS = float(os.getenv("CACHE_HOURS", "12"))   # 快取幾小時內有效（報告前先跑一次即可）
 MONTHS = ["october", "november", "december", "january", "february", "march", "april"]
 # Basketball-Reference 有三隊縮寫和 NBA／Yahoo 不同，統一轉成 NBA 寫法
 TEAM_FIX = {"BRK": "BKN", "PHO": "PHX", "CHO": "CHA"}
@@ -70,7 +70,7 @@ def _text(row, *stats) -> str:
 
 
 def _fresh(path: str) -> bool:
-    return os.path.exists(path) and date.fromtimestamp(os.path.getmtime(path)) == date.today()
+    return os.path.exists(path) and time.time() - os.path.getmtime(path) < CACHE_HOURS * 3600
 
 
 def _cache(cache_dir: str, season_year: int, name: str) -> str:

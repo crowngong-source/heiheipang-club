@@ -23,7 +23,7 @@ templates/          人工名單與對戰表的 CSV 範本
 scripts/
   make_fixtures.py  產生離線測試資料（虛構）
   demo_offline.py   不連網，用測試資料跑完整流程
-tests/test_core.py  單元與整合測試（TC01～TC13、TC18～TC27）
+tests/test_core.py  單元與整合測試（TC01～TC13、TC18～TC28）
 ```
 
 ## 安裝
@@ -61,7 +61,7 @@ python main.py --trade "黑黑胖隊|球員A,球員B|球員C"
 
 預設從 [Basketball-Reference](https://www.basketball-reference.com) 抓取（NBA 官網常封鎖 Colab 等雲端主機）。
 該網站限制每分鐘最多 20 次請求、超過會封鎖 1 小時，因此程式每 3.5 秒才抓一位球員：
-**第一次執行約 10 分鐘**，之後同一天重跑會使用 `cache/` 的快取。若仍收到 429，程式會停止抓取並用已取得的資料繼續。
+**第一次執行約 10 分鐘**，之後 12 小時內重跑會使用 `cache/` 的快取（可用環境變數 CACHE_HOURS 調整）。若仍收到 429，程式會停止抓取並用已取得的資料繼續。
 改回 NBA 官網：`python main.py ... --stats nba`。
 
 ## 不用 Yahoo API：人工維護的名單（備援模式）

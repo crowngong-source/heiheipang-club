@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from . import analysis, matchup, trade, sheets_writer as sw
-from .name_matcher import match_players
+from .name_matcher import match_players, normalize_name
 
 
 @dataclass
@@ -66,7 +66,10 @@ def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
 
     if trade_request:
         try:
-            t = trade.evaluate_trade(avgs, usable[["team_name", "player"]], **trade_request)
+            req = dict(trade_request)
+            req["send"] = [_to_player(n, rosters) for n in req["send"]]
+            req["receive"] = [_to_player(n, rosters) for n in req["receive"]]
+            t = trade.evaluate_trade(avgs, usable[["team_name", "player"]], **req)
             frames[sw.SHEET_TRADE] = t
         except trade.TradeError as e:
             errors.append(str(e))
@@ -93,6 +96,21 @@ def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
     frames = _move_after(frames, [sw.SHEET_UNMATCHED])
     frames[sw.SHEET_LOG] = sw.log_sheet(stamp, len(raw.rosters), matched, unmatched, errors)
     return frames
+
+
+def _to_player(name: str, rosters: pd.DataFrame) -> str:
+    """交易輸入的名字可以照 Yahoo 寫法，或忽略大小寫、重音、Jr. 等差異，一律換成分析用的名字。"""
+    known = rosters.dropna(subset=["player"])
+    for col in ("yahoo_name", "player"):
+        hit = known.loc[known[col] == name, "player"]
+        if not hit.empty:
+            return hit.iloc[0]
+    key = normalize_name(name)
+    for col in ("yahoo_name", "player"):
+        hit = known.loc[known[col].map(normalize_name) == key, "player"]
+        if len(hit) == 1:
+            return hit.iloc[0]
+    return name          # 找不到就原樣交給 trade 模組，由它回報「不在名單中」
 
 
 def _move_after(frames: dict, keys: list) -> dict:
