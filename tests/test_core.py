@@ -290,3 +290,17 @@ def test_TC28_trade_accepts_yahoo_or_unaccented_names():
     assert exact["交易評估"].equals(loose["交易評估"])
     via_yahoo = build_report(raw, trade_request={"team": "黑黑胖隊", "send": ["Nicolas Avery"], "receive": ["Andre Holt"]})
     assert "錯誤" not in via_yahoo["交易評估"].columns          # Yahoo 名字 Nicolas Avery → NBA 名字 Nic Avery
+
+
+def test_TC29_snapshot_mode_never_uses_network(tmp_path, monkeypatch):
+    import requests
+    monkeypatch.setattr(bbref_client, "OFFLINE", [False])           # 測試結束自動還原
+    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("快照模式不應連網"))
+    folder = tmp_path / "bbref-2027"
+    folder.mkdir()
+    (folder / "players.csv").write_text("id,full_name\njokicni01,Nikola Jokić\n", encoding="utf-8")
+    (folder / "snapshot_info.txt").write_text("2026-12-13 12:17（台灣時間）擷取", encoding="utf-8")
+    assert bbref_client.use_snapshot(str(tmp_path), 2027).startswith("2026-12-13")
+    assert bbref_client.load_player_index(2027, str(tmp_path))[0]["id"] == "jokicni01"
+    with pytest.raises(bbref_client.BBRefError, match="快照裡沒有"):
+        bbref_client.fetch_gamelog("curryst01", 2027, str(tmp_path))  # 不在快照裡 → 明確錯誤，不偷偷連網

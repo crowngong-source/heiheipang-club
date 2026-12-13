@@ -23,7 +23,7 @@ templates/          人工名單與對戰表的 CSV 範本
 scripts/
   make_fixtures.py  產生離線測試資料（虛構）
   demo_offline.py   不連網，用測試資料跑完整流程
-tests/test_core.py  單元與整合測試（TC01～TC13、TC18～TC28）
+tests/test_core.py  單元與整合測試（TC01～TC13、TC18～TC29）
 ```
 
 ## 安裝
@@ -63,6 +63,10 @@ python main.py --trade "黑黑胖隊|球員A,球員B|球員C"
 該網站限制每分鐘最多 20 次請求、超過會封鎖 1 小時，因此程式每 3.5 秒才抓一位球員：
 **第一次執行約 10 分鐘**，之後 12 小時內重跑會使用 `cache/` 的快取（可用環境變數 CACHE_HOURS 調整）。若仍收到 429，程式會停止抓取並用已取得的資料繼續。
 改回 NBA 官網：`python main.py ... --stats nba`。
+
+**Google Colab 會被 Basketball-Reference 封鎖（HTTP 403）**，所以另外提供快照：
+在連得到網站的電腦執行 `python scripts/update_snapshot.py`，會把名單上所有球員的逐場數據與整季賽程存到 `data/snapshot/`；
+推上 GitHub 後，Colab 用 `--snapshot data/snapshot` 讀快照，完全不連網站（擷取時間會顯示在第一行）。
 
 ## 不用 Yahoo API：人工維護的名單（備援模式）
 

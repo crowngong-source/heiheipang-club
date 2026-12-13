@@ -22,6 +22,9 @@ MONTHS = ["october", "november", "december", "january", "february", "march", "ap
 TEAM_FIX = {"BRK": "BKN", "PHO": "PHX", "CHO": "CHA"}
 
 _last_request = [0.0]
+# 快照模式：只讀 data/snapshot 裡事先抓好的檔案，完全不連網站。
+# Basketball-Reference 會封鎖 Google Colab 等雲端主機（HTTP 403），上台示範時用這個模式。
+OFFLINE = [False]
 
 
 class BBRefError(RuntimeError):
@@ -43,6 +46,9 @@ def _get(url: str) -> str:
         _last_request[0] = time.monotonic()
     if resp.status_code == 429:
         raise RateLimited("Basketball-Reference 回應 429（請求太頻繁），約 1 小時後再試；已抓到的資料有快取，不會重抓")
+    if resp.status_code == 403:
+        raise BBRefError(f"{url} 回應 HTTP 403：網站拒絕這台主機連線（Google Colab 等雲端主機常被封鎖）。"
+                         "請改用快照：加上 --snapshot data/snapshot")
     if resp.status_code != 200:
         raise BBRefError(f"{url} 回應 HTTP {resp.status_code}")
     resp.encoding = "utf-8"
@@ -70,12 +76,27 @@ def _text(row, *stats) -> str:
 
 
 def _fresh(path: str) -> bool:
+    if OFFLINE[0]:
+        if not os.path.exists(path):
+            raise BBRefError(f"快照裡沒有 {os.path.basename(path)}，請先在連得到網站的電腦執行 scripts/update_snapshot.py")
+        return True
     return os.path.exists(path) and time.time() - os.path.getmtime(path) < CACHE_HOURS * 3600
+
+
+def use_snapshot(snapshot_dir: str, season_year: int) -> str:
+    """切換成快照模式，回傳快照的擷取時間（供畫面與執行紀錄顯示）。"""
+    folder = os.path.join(snapshot_dir, f"bbref-{season_year}")
+    if not os.path.isdir(folder):
+        raise BBRefError(f"找不到快照資料夾 {folder}")
+    OFFLINE[0] = True
+    info = os.path.join(folder, "snapshot_info.txt")
+    return open(info, encoding="utf-8").read().strip() if os.path.exists(info) else "（未記錄擷取時間）"
 
 
 def _cache(cache_dir: str, season_year: int, name: str) -> str:
     folder = os.path.join(cache_dir, f"bbref-{season_year}")
-    os.makedirs(folder, exist_ok=True)
+    if not OFFLINE[0]:
+        os.makedirs(folder, exist_ok=True)
     return os.path.join(folder, name)
 
 

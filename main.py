@@ -40,6 +40,8 @@ def main(argv=None):
                     help="不走 Yahoo API，改讀名單 CSV（檔案路徑或網址）；需搭配 --matchups")
     ap.add_argument("--matchups", type=str, default=None, help="整季對戰表 CSV（檔案路徑或網址）")
     ap.add_argument("--week", type=int, default=None, help="指定週次（預設為本週）")
+    ap.add_argument("--snapshot", type=str, default=None,
+                    help="不連網站，改讀事先抓好的 Basketball-Reference 快照（例如 data/snapshot）")
     ap.add_argument("--stats", choices=["bbref", "nba"], default=None,
                     help="NBA 數據來源：bbref = Basketball-Reference（預設）、nba = NBA 官網 nba_api")
     args = ap.parse_args(argv)
@@ -47,7 +49,16 @@ def main(argv=None):
         ap.error("--rosters 與 --matchups 必須一起使用")
     cfg = Settings()
     source = args.stats or cfg.stats_source
-    print(f"賽季：{cfg.nba_api_season}；數據來源：{'Basketball-Reference' if source == 'bbref' else 'NBA 官網'}")
+    if args.snapshot:
+        source = "bbref"
+        try:
+            taken = bbref_client.use_snapshot(args.snapshot, cfg.nba_season_year)
+        except bbref_client.BBRefError as e:
+            sys.exit(str(e))
+        cfg.cache_dir = args.snapshot
+        print(f"賽季：{cfg.nba_api_season}；數據來源：Basketball-Reference 快照（{taken}）")
+    else:
+        print(f"賽季：{cfg.nba_api_season}；數據來源：{'Basketball-Reference' if source == 'bbref' else 'NBA 官網'}")
 
     if args.rosters:
         print("1/5 讀取人工維護的名單與對戰表（不使用 Yahoo API）...")
