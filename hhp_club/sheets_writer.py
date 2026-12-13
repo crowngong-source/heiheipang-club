@@ -74,24 +74,57 @@ def _open_spreadsheet(gc, name_or_id: str):
             f"找不到試算表「{name_or_id}」：請確認名稱，並把試算表分享給 credentials.json 裡的 client_email（編輯者）")
 
 
+def _a1(title: str) -> str:
+    """A1 表示法的分頁名稱：用單引號包起來，名稱裡的單引號要寫兩次（例如 Chen Ti's Team）。"""
+    return "'" + title.replace("'", "''") + "'"
+
+
+def _values(df: pd.DataFrame) -> list:
+    """DataFrame → 二維清單（含表頭）；NaN 變空白、numpy 數字轉成一般數字，才能送進 API。"""
+    body = df.astype(object).where(df.notna(), "")
+    rows = [[v.item() if hasattr(v, "item") else v for v in r] for r in body.values.tolist()]
+    return [[str(c) for c in df.columns]] + rows
+
+
 def write_google_sheets(frames: dict, spreadsheet_name: str, credentials_file: str) -> str:
+    """寫入 Google Sheets。
+
+    Google 限制每分鐘 60 次寫入；若每個分頁分別新增、清空、寫入，16 個分頁就會超過上限（429）。
+    因此全部合併成 4 次批次請求：新增／調整分頁大小、清空、寫入資料、排列分頁順序。
+    """
     import gspread
-    from gspread_dataframe import set_with_dataframe
     from google.oauth2.service_account import Credentials
 
     scopes = ["https://www.googleapis.com/auth/spreadsheets",
               "https://www.googleapis.com/auth/drive"]
-    gc = gspread.authorize(Credentials.from_service_account_file(credentials_file, scopes=scopes))
+    # BackOffHTTPClient：遇到 429（超過每分鐘寫入額度）會自動等待後重試
+    gc = gspread.authorize(Credentials.from_service_account_file(credentials_file, scopes=scopes),
+                           http_client=gspread.BackOffHTTPClient)
     sh = _open_spreadsheet(gc, spreadsheet_name)
+
+    # 1. 缺少的分頁一次新增；已存在的分頁調整大小以容納資料
+    existing = {ws.title: ws for ws in sh.worksheets()}
+    reqs = []
     for title, df in frames.items():
-        try:
-            ws = sh.worksheet(title)
-        except gspread.WorksheetNotFound:
-            ws = sh.add_worksheet(title=title, rows=500, cols=30)
-        ws.clear()
-        set_with_dataframe(ws, df, include_index=False, resize=True)
-    # 依 frames 的順序排列分頁，讓「本週對戰預測」固定在第一頁
-    order = [sh.worksheet(t) for t in frames]
-    others = [w for w in sh.worksheets() if w.title not in frames]
-    sh.reorder_worksheets(order + others)
+        size = {"rowCount": max(len(df) + 1, 100), "columnCount": max(len(df.columns), 26)}
+        if title in existing:
+            reqs.append({"updateSheetProperties": {
+                "properties": {"sheetId": existing[title].id, "gridProperties": size},
+                "fields": "gridProperties(rowCount,columnCount)"}})
+        else:
+            reqs.append({"addSheet": {"properties": {"title": title, "gridProperties": size}}})
+    sh.batch_update({"requests": reqs})
+
+    # 2. 清空舊資料、3. 寫入新資料（各一次請求）
+    sh.values_batch_clear(body={"ranges": [_a1(t) for t in frames]})
+    sh.values_batch_update(body={"valueInputOption": "RAW",
+                            "data": [{"range": f"{_a1(t)}!A1", "values": _values(df)}
+                                     for t, df in frames.items()]})
+
+    # 4. 依 frames 的順序排列分頁，讓「本週對戰預測」固定在第一頁
+    ids = {ws.title: ws.id for ws in sh.worksheets()}
+    order = list(frames) + [t for t in ids if t not in frames]
+    sh.batch_update({"requests": [
+        {"updateSheetProperties": {"properties": {"sheetId": ids[t], "index": i}, "fields": "index"}}
+        for i, t in enumerate(order)]})
     return sh.url
