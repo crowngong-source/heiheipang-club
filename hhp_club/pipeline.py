@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from . import analysis, matchup, trade, sheets_writer as sw
-from .name_matcher import match_players
+from .name_matcher import match_players, normalize_name
 
 
 @dataclass
@@ -32,18 +32,24 @@ def resolve_names(raw: RawData):
     return r, matched, unmatched
 
 
+# 傷兵名單（IL）欄位的球員在 Yahoo 不計分，本週預測不列入
+INACTIVE_SLOTS = ("IL", "IL+")
+
+
 def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
                  trade_request=None, stamp="", trend_games=5) -> dict:
     errors = []
     rosters, matched, unmatched = resolve_names(raw)
-    usable = rosters.dropna(subset=["player"])[["team_name", "player", "status"]]
+    if "position" not in rosters.columns:
+        rosters["position"] = ""
+    usable = rosters.dropna(subset=["player"])[["team_name", "player", "status", "position"]]
 
     avgs = analysis.player_averages(raw.gamelogs, last_n=recent_games)
     totals = analysis.team_totals(avgs, usable)
     ranks = analysis.league_ranking(totals)
 
-    # 本週對戰預測：長期傷兵不計
-    healthy = usable[~usable["status"].isin(exclude_statuses)]
+    # 本週對戰預測：長期傷兵、放在 IL 欄位的球員不計
+    healthy = usable[~usable["status"].isin(exclude_statuses) & ~usable["position"].isin(INACTIVE_SLOTS)]
     games = matchup.games_in_window(raw.schedule, raw.week_start, raw.week_end)
     blocks = []
     for a, b in raw.pairs:
@@ -60,7 +66,10 @@ def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
 
     if trade_request:
         try:
-            t = trade.evaluate_trade(avgs, usable[["team_name", "player"]], **trade_request)
+            req = dict(trade_request)
+            req["send"] = [_to_player(n, rosters) for n in req["send"]]
+            req["receive"] = [_to_player(n, rosters) for n in req["receive"]]
+            t = trade.evaluate_trade(avgs, usable[["team_name", "player"]], **req)
             frames[sw.SHEET_TRADE] = t
         except trade.TradeError as e:
             errors.append(str(e))
@@ -68,7 +77,7 @@ def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
 
     unmatched_df = pd.DataFrame(
         [{"Yahoo 名字": n, "所屬隊伍": rosters.loc[rosters.yahoo_name == n, "team_name"].iloc[0],
-          "處理方式": "請在 name_aliases.csv 補上對應的 NBA 名字"} for n in unmatched]
+          "處理方式": "本季尚未出賽則不需處理；若是名字寫法不同，請在 name_aliases.csv 補上對應名字"} for n in unmatched]
         or [{"Yahoo 名字": "（全部比對成功）"}])
     frames[sw.SHEET_UNMATCHED] = unmatched_df
 
@@ -87,6 +96,21 @@ def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
     frames = _move_after(frames, [sw.SHEET_UNMATCHED])
     frames[sw.SHEET_LOG] = sw.log_sheet(stamp, len(raw.rosters), matched, unmatched, errors)
     return frames
+
+
+def _to_player(name: str, rosters: pd.DataFrame) -> str:
+    """交易輸入的名字可以照 Yahoo 寫法，或忽略大小寫、重音、Jr. 等差異，一律換成分析用的名字。"""
+    known = rosters.dropna(subset=["player"])
+    for col in ("yahoo_name", "player"):
+        hit = known.loc[known[col] == name, "player"]
+        if not hit.empty:
+            return hit.iloc[0]
+    key = normalize_name(name)
+    for col in ("yahoo_name", "player"):
+        hit = known.loc[known[col].map(normalize_name) == key, "player"]
+        if len(hit) == 1:
+            return hit.iloc[0]
+    return name          # 找不到就原樣交給 trade 模組，由它回報「不在名單中」
 
 
 def _move_after(frames: dict, keys: list) -> dict:

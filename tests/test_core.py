@@ -133,3 +133,160 @@ def test_TC12_trend_role_cut_vs_cold_shooting():
 def test_TC13_first_tab_is_matchup():
     frames = build_report(load_fixture_raw())
     assert list(frames)[0] == "本週對戰預測"      # 訪談發現四：第一頁就看到本週幾比幾
+
+
+# ---------- F1 備援：人工維護的名單與對戰表（Yahoo API 審核期間使用） ----------
+from datetime import date                                                # noqa: E402
+from hhp_club import manual_source                                       # noqa: E402
+from hhp_club.config import current_nba_season_year                     # noqa: E402
+
+ROSTERS_CSV = "﻿team_name,yahoo_name,status\n黑黑胖隊, Marko Petrovic ,\n黑黑胖隊,Nicolas Avery,inj\n測試隊B,Jalen Brooks,\n,,\n"
+MATCHUPS_CSV = ("week,start,end,team_a,team_b\n"
+                "8,2026-12-07,2026-12-13,黑黑胖隊,測試隊B\n"
+                "9,2026-12-14,2026-12-20,黑黑胖隊,測試隊B\n")
+
+
+def test_TC18_manual_rosters_same_shape_as_yahoo(tmp_path):
+    p = tmp_path / "rosters.csv"
+    p.write_text(ROSTERS_CSV, encoding="utf-8")
+    r = manual_source.load_rosters(str(p))
+    assert list(r.columns) == ["team_key", "team_name", "yahoo_name", "status", "position"]
+    assert len(r) == 3                                   # 空白列略過
+    assert r.loc[0, "yahoo_name"] == "Marko Petrovic"    # 前後空白去掉、BOM 不影響欄名
+    assert r.loc[1, "status"] == "INJ"                   # 小寫 inj 也能排除傷兵
+
+
+def test_TC19_manual_matchups_pick_current_week(tmp_path):
+    p = tmp_path / "matchups.csv"
+    p.write_text(MATCHUPS_CSV, encoding="utf-8")
+    week, start, end, pairs = manual_source.load_matchups(str(p), today=date(2026, 12, 15))
+    assert (week, str(start), str(end)) == (9, "2026-12-14", "2026-12-20")
+    assert pairs == [("黑黑胖隊", "測試隊B")]
+    assert manual_source.load_matchups(str(p), week=8)[0] == 8
+    with pytest.raises(manual_source.ManualDataError):
+        manual_source.load_matchups(str(p), today=date(2027, 3, 1))   # 不在任何一週
+
+
+def test_TC20_manual_bad_input_raises(tmp_path):
+    bad = tmp_path / "bad.csv"
+    bad.write_text("隊伍,球員\nA,B\n", encoding="utf-8")
+    with pytest.raises(manual_source.ManualDataError, match="缺少欄位"):
+        manual_source.load_rosters(str(bad))
+    rosters = pd.DataFrame({"team_name": ["黑黑胖隊"]})
+    with pytest.raises(manual_source.ManualDataError, match="測試隊X"):
+        manual_source.check_teams(rosters, [("黑黑胖隊", "測試隊X")])  # 隊名打錯要報錯，不能當成 0 人
+
+
+def test_TC21_season_year_follows_date():
+    assert current_nba_season_year(date(2026, 12, 13)) == 2027       # 2026-27 賽季
+    assert current_nba_season_year(date(2027, 3, 1)) == 2027
+    assert current_nba_season_year(date(2027, 10, 1)) == 2028
+
+
+def test_TC22_il_slot_excluded_from_weekly_projection():
+    raw = load_fixture_raw()
+    base = build_report(raw)["本週對戰預測"]
+    raw.rosters = raw.rosters.copy()
+    raw.rosters.loc[raw.rosters.team_name == "黑黑胖隊", "position"] = "IL"   # 全隊移到 IL
+    after = build_report(raw)["本週對戰預測"]
+    assert after.iloc[0, 0] != base.iloc[0, 0]
+    assert (after.iloc[1:10]["隊伍A預估"] == 0).all()        # 九類預估全為 0（只剩 TOV 0 次贏一類）
+
+
+def test_TC23_league_data_files_consistent():
+    """data/ 裡的實際聯盟資料：隊名一致、每週每隊恰好一場（改名單時防打錯）。"""
+    root = os.path.join(os.path.dirname(__file__), "..", "data")
+    rosters = manual_source.load_rosters(os.path.join(root, "rosters.csv"))
+    teams = set(rosters["team_name"])
+    assert len(teams) == 12
+    weeks = pd.read_csv(os.path.join(root, "matchups.csv"), dtype=str)["week"].astype(int).unique()
+    for w in weeks:
+        _, _, _, pairs = manual_source.load_matchups(os.path.join(root, "matchups.csv"), week=int(w))
+        manual_source.check_teams(rosters, pairs)
+        assert sorted(t for p in pairs for t in p) == sorted(teams)
+
+
+# ---------- F1 Basketball-Reference 解析（模擬網頁；新舊兩種欄位代號都要能讀） ----------
+from hhp_club import bbref_client                                        # noqa: E402
+
+_INDEX_HTML = """<table id="per_game_stats"><tbody>
+<tr><td data-stat="name_display"><a href="/players/j/jokicni01.html">Nikola Jokić</a></td></tr>
+<tr><td data-stat="name_display"><a href="/players/a/alexani01.html">Nickeil Alexander-Walker</a></td></tr>
+<tr><td data-stat="name_display"><a href="/players/a/alexani01.html">Nickeil Alexander-Walker</a></td></tr>
+</tbody></table>"""
+
+_LOG_NEW = """<table id="player_game_log_reg"><tbody>
+<tr><td data-stat="date">2026-12-10</td><td data-stat="team_name_abbr">BRK</td><td data-stat="game_location">@</td>
+<td data-stat="opp_name_abbr">PHO</td><td data-stat="mp">34:30</td><td data-stat="fg">10</td><td data-stat="fga">20</td>
+<td data-stat="fg3">2</td><td data-stat="ft">5</td><td data-stat="fta">6</td><td data-stat="trb">8</td><td data-stat="ast">4</td>
+<td data-stat="stl">1</td><td data-stat="blk">0</td><td data-stat="tov">3</td><td data-stat="pts">27</td></tr>
+<tr class="thead"><th>Rk</th></tr>
+<tr><td data-stat="date">2026-12-12</td><td data-stat="team_name_abbr">BRK</td><td data-stat="game_location"></td>
+<td data-stat="opp_name_abbr">CHO</td><td data-stat="reason">Inactive</td></tr>
+</tbody></table>
+<!--<table id="player_game_log_post"><tbody><tr><td data-stat="date">2027-04-20</td><td data-stat="mp">40:00</td>
+<td data-stat="fga">30</td></tr></tbody></table>-->"""
+
+_LOG_OLD = """<!--<table id="pgl_basic"><tbody>
+<tr><td data-stat="date_game">2026-11-01</td><td data-stat="team_id">DEN</td><td data-stat="game_location"></td>
+<td data-stat="opp_id">UTA</td><td data-stat="mp">30</td><td data-stat="fg">5</td><td data-stat="fga">10</td>
+<td data-stat="fg3">1</td><td data-stat="ft">2</td><td data-stat="fta">2</td><td data-stat="trb">12</td><td data-stat="ast">9</td>
+<td data-stat="stl">2</td><td data-stat="blk">1</td><td data-stat="tov">4</td><td data-stat="pts">13</td></tr>
+</tbody></table>-->"""
+
+_SCHED_HTML = """<table id="schedule"><tbody>
+<tr><th data-stat="date_game">Mon, Dec 14, 2026</th>
+<td data-stat="visitor_team_name"><a href="/teams/BRK/2027.html">Brooklyn Nets</a></td>
+<td data-stat="home_team_name"><a href="/teams/DEN/2027.html">Denver Nuggets</a></td></tr>
+<tr class="thead"><th>Date</th></tr>
+<tr><th data-stat="date_game">Tue, Dec 15, 2026</th>
+<td data-stat="visitor_team_name"><a href="/teams/PHO/2027.html">Phoenix Suns</a></td>
+<td data-stat="home_team_name"><a href="/teams/CHO/2027.html">Charlotte Hornets</a></td></tr>
+</tbody></table>"""
+
+
+def test_TC24_bbref_player_index_dedup():
+    players = bbref_client.parse_player_index(_INDEX_HTML)
+    assert players == [{"id": "jokicni01", "full_name": "Nikola Jokić"},
+                       {"id": "alexani01", "full_name": "Nickeil Alexander-Walker"}]   # 被交易的球員只留一筆
+
+
+def test_TC25_bbref_gamelog_new_and_old_layout():
+    new = bbref_client.parse_gamelog(_LOG_NEW)
+    assert len(new) == 1                                  # Inactive、表頭列、季後賽都不算
+    r = new.iloc[0]
+    assert r["MATCHUP"] == "BKN @ PHX"                    # BRK/PHO 轉成 NBA 縮寫
+    assert r["MIN"] == pytest.approx(34.5) and r["FGA"] == 20 and r["TOV"] == 3 and r["PTS"] == 27
+    old = bbref_client.parse_gamelog(_LOG_OLD)            # 舊版：欄位代號不同、表格包在註解裡
+    assert old.iloc[0]["MATCHUP"] == "DEN vs. UTA" and old.iloc[0]["REB"] == 12
+    # 解析結果可以直接交給原本的分析程式
+    avg = analysis.player_averages(new.assign(Player_Name="P"))
+    assert avg.loc[0, "NBA_TEAM"] == "BKN" and avg.loc[0, "FG%"] == pytest.approx(0.5)
+
+
+def test_TC26_bbref_schedule_and_week_games():
+    sched = bbref_client.parse_schedule(_SCHED_HTML)
+    assert sched[["HOME", "AWAY"]].values.tolist() == [["DEN", "BKN"], ["CHA", "PHX"]]
+    games = matchup.games_in_window(sched, "2026-12-14", "2026-12-20")
+    assert games == {"DEN": 1, "CHA": 1, "BKN": 1, "PHX": 1}
+    assert bbref_client._months_between("2027-02-15", "2027-02-28") == ["february"]
+    assert bbref_client._months_between("2026-12-28", "2027-01-03") == ["december", "january"]
+
+
+def test_TC27_bbref_stops_on_429(monkeypatch):
+    class Resp:
+        status_code = 429
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(bbref_client, "MIN_INTERVAL", 0)
+    with pytest.raises(bbref_client.RateLimited):
+        bbref_client._get("https://www.basketball-reference.com/x")
+
+
+def test_TC28_trade_accepts_yahoo_or_unaccented_names():
+    raw = load_fixture_raw()
+    exact = build_report(raw, trade_request={"team": "黑黑胖隊", "send": ["Tommy Reyes"], "receive": ["Andre Holt"]})
+    loose = build_report(raw, trade_request={"team": "黑黑胖隊", "send": ["tommy reyes"], "receive": ["andre holt"]})
+    assert exact["交易評估"].equals(loose["交易評估"])
+    via_yahoo = build_report(raw, trade_request={"team": "黑黑胖隊", "send": ["Nicolas Avery"], "receive": ["Andre Holt"]})
+    assert "錯誤" not in via_yahoo["交易評估"].columns          # Yahoo 名字 Nicolas Avery → NBA 名字 Nic Avery
