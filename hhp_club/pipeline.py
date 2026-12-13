@@ -74,7 +74,7 @@ def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
 
     unmatched_df = pd.DataFrame(
         [{"Yahoo 名字": n, "所屬隊伍": rosters.loc[rosters.yahoo_name == n, "team_name"].iloc[0],
-          "處理方式": "請在 name_aliases.csv 補上對應的 NBA 名字"} for n in unmatched]
+          "處理方式": "本季尚未出賽則不需處理；若是名字寫法不同，請在 name_aliases.csv 補上對應名字"} for n in unmatched]
         or [{"Yahoo 名字": "（全部比對成功）"}])
     frames[sw.SHEET_UNMATCHED] = unmatched_df
 
