@@ -53,6 +53,27 @@ def write_excel(frames: dict, path: str) -> None:
             df.to_excel(xw, sheet_name=title[:31], index=False)
 
 
+def _open_spreadsheet(gc, name_or_id: str):
+    """接受試算表名稱、ID 或網址。
+
+    用名稱開啟依賴 Google Drive 的搜尋索引，剛分享給服務帳戶的檔案常常要等一陣子才搜得到，
+    所以找不到時改從「服務帳戶可存取的試算表清單」逐一比對名稱。
+    """
+    import gspread
+    if name_or_id.startswith("https://"):
+        return gc.open_by_url(name_or_id)
+    if len(name_or_id) >= 40 and " " not in name_or_id:      # 試算表 ID（網址 /d/ 後面那串）
+        return gc.open_by_key(name_or_id)
+    try:
+        return gc.open(name_or_id)
+    except gspread.SpreadsheetNotFound:
+        for f in gc.list_spreadsheet_files():
+            if f["name"].strip() == name_or_id.strip():
+                return gc.open_by_key(f["id"])
+        raise gspread.SpreadsheetNotFound(
+            f"找不到試算表「{name_or_id}」：請確認名稱，並把試算表分享給 credentials.json 裡的 client_email（編輯者）")
+
+
 def write_google_sheets(frames: dict, spreadsheet_name: str, credentials_file: str) -> str:
     import gspread
     from gspread_dataframe import set_with_dataframe
@@ -61,7 +82,7 @@ def write_google_sheets(frames: dict, spreadsheet_name: str, credentials_file: s
     scopes = ["https://www.googleapis.com/auth/spreadsheets",
               "https://www.googleapis.com/auth/drive"]
     gc = gspread.authorize(Credentials.from_service_account_file(credentials_file, scopes=scopes))
-    sh = gc.open(spreadsheet_name)
+    sh = _open_spreadsheet(gc, spreadsheet_name)
     for title, df in frames.items():
         try:
             ws = sh.worksheet(title)

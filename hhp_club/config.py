@@ -31,6 +31,7 @@ class Settings:
     stats_source: str = os.getenv("STATS_SOURCE", "bbref")
     # Google Sheets
     google_credentials: str = os.getenv("GOOGLE_CREDENTIALS_FILE", "credentials.json")
+    # 試算表名稱；也可以填試算表網址或 ID（網址 /d/ 後面那一串），最不會出錯
     spreadsheet_name: str = os.getenv("SPREADSHEET_NAME", "黑黑胖俱樂部")
     # 分析參數
     recent_games: int = int(os.getenv("RECENT_GAMES", "10"))       # 「近 N 場」的 N
