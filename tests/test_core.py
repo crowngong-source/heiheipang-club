@@ -191,3 +191,16 @@ def test_TC22_il_slot_excluded_from_weekly_projection():
     after = build_report(raw)["本週對戰預測"]
     assert after.iloc[0, 0] != base.iloc[0, 0]
     assert (after.iloc[1:10]["隊伍A預估"] == 0).all()        # 九類預估全為 0（只剩 TOV 0 次贏一類）
+
+
+def test_TC23_league_data_files_consistent():
+    """data/ 裡的實際聯盟資料：隊名一致、每週每隊恰好一場（改名單時防打錯）。"""
+    root = os.path.join(os.path.dirname(__file__), "..", "data")
+    rosters = manual_source.load_rosters(os.path.join(root, "rosters.csv"))
+    teams = set(rosters["team_name"])
+    assert len(teams) == 12
+    weeks = pd.read_csv(os.path.join(root, "matchups.csv"), dtype=str)["week"].astype(int).unique()
+    for w in weeks:
+        _, _, _, pairs = manual_source.load_matchups(os.path.join(root, "matchups.csv"), week=int(w))
+        manual_source.check_teams(rosters, pairs)
+        assert sorted(t for p in pairs for t in p) == sorted(teams)
