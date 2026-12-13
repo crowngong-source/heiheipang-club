@@ -67,9 +67,10 @@ Yahoo Fantasy API 存取權還在審核、或暫時連不上時，可以改讀�
    - `position`：選填
 2. 複製 `templates/matchups_template.csv` → `matchups.csv`，每組對戰一列：
    `week, start, end, team_a, team_b`（日期格式 `2026-12-14`）。整季填一次即可。
-3. 執行：
+3. 執行（`data/rosters.csv` 是本聯盟 2026/12 的實際名單；`name_aliases.csv` 已補上縮寫名字的對照）：
 
 ```bash
+python main.py --rosters data/rosters.csv --matchups data/matchups.csv
 python main.py --rosters rosters.csv --matchups matchups.csv            # 自動挑今天所在的週
 python main.py --rosters rosters.csv --matchups matchups.csv --week 9   # 指定週次
 ```

@@ -181,3 +181,13 @@ def test_TC21_season_year_follows_date():
     assert current_nba_season_year(date(2026, 12, 13)) == 2027       # 2026-27 賽季
     assert current_nba_season_year(date(2027, 3, 1)) == 2027
     assert current_nba_season_year(date(2027, 10, 1)) == 2028
+
+
+def test_TC22_il_slot_excluded_from_weekly_projection():
+    raw = load_fixture_raw()
+    base = build_report(raw)["本週對戰預測"]
+    raw.rosters = raw.rosters.copy()
+    raw.rosters.loc[raw.rosters.team_name == "黑黑胖隊", "position"] = "IL"   # 全隊移到 IL
+    after = build_report(raw)["本週對戰預測"]
+    assert after.iloc[0, 0] != base.iloc[0, 0]
+    assert (after.iloc[1:10]["隊伍A預估"] == 0).all()        # 九類預估全為 0（只剩 TOV 0 次贏一類）

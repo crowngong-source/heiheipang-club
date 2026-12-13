@@ -32,18 +32,24 @@ def resolve_names(raw: RawData):
     return r, matched, unmatched
 
 
+# 傷兵名單（IL）欄位的球員在 Yahoo 不計分，本週預測不列入
+INACTIVE_SLOTS = ("IL", "IL+")
+
+
 def build_report(raw: RawData, recent_games=None, exclude_statuses=("INJ",),
                  trade_request=None, stamp="", trend_games=5) -> dict:
     errors = []
     rosters, matched, unmatched = resolve_names(raw)
-    usable = rosters.dropna(subset=["player"])[["team_name", "player", "status"]]
+    if "position" not in rosters.columns:
+        rosters["position"] = ""
+    usable = rosters.dropna(subset=["player"])[["team_name", "player", "status", "position"]]
 
     avgs = analysis.player_averages(raw.gamelogs, last_n=recent_games)
     totals = analysis.team_totals(avgs, usable)
     ranks = analysis.league_ranking(totals)
 
-    # 本週對戰預測：長期傷兵不計
-    healthy = usable[~usable["status"].isin(exclude_statuses)]
+    # 本週對戰預測：長期傷兵、放在 IL 欄位的球員不計
+    healthy = usable[~usable["status"].isin(exclude_statuses) & ~usable["position"].isin(INACTIVE_SLOTS)]
     games = matchup.games_in_window(raw.schedule, raw.week_start, raw.week_end)
     blocks = []
     for a, b in raw.pairs:
