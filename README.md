@@ -9,6 +9,7 @@ Yahoo Fantasy 籃球「九大類別對戰制（H2H 9-Cat）」聯盟分析工具
 hhp_club/
   config.py         設定（機密值從環境變數讀取）
   yahoo_client.py   F1 Yahoo 登入、名單、本週對戰
+  manual_source.py  F1 備援：從 CSV／Google 試算表讀名單與對戰表（Yahoo API 無法使用時）
   nba_client.py     F1 NBA 球員清單、逐場數據（含快取與重試）、賽程
   name_matcher.py   F2 球員名字比對（重音、後綴、手動對照表、待確認清單）
   analysis.py       F3 球員平均、隊伍九大類別、聯盟排名；球員近況判讀
@@ -17,10 +18,11 @@ hhp_club/
   sheets_writer.py  F6 整理分頁並寫入 Google Sheets／Excel
   pipeline.py       串接 F2～F6 的核心流程 build_report()
 main.py             線上模式主程式
+templates/          人工名單與對戰表的 CSV 範本
 scripts/
   make_fixtures.py  產生離線測試資料（虛構）
   demo_offline.py   不連網，用測試資料跑完整流程
-tests/test_core.py  單元與整合測試（TC01～TC13）
+tests/test_core.py  單元與整合測試（TC01～TC13、TC18～TC21）
 ```
 
 ## 安裝
@@ -50,5 +52,29 @@ python main.py                       # 全季平均
 python main.py --recent 10           # 近 10 場
 python main.py --trade "黑黑胖隊|球員A,球員B|球員C"
 ```
+
+賽季預設依今天日期自動判斷（10～12 月算下一年結束的賽季，例如 2026/12 → 2026-27），
+需要看別的賽季時再設 `export NBA_SEASON_YEAR=2027`。
+
+## 不用 Yahoo API：人工維護的名單（備援模式）
+
+Yahoo Fantasy API 存取權還在審核、或暫時連不上時，可以改讀兩份 CSV，其餘流程（NBA 數據、分析、寫入 Google Sheets）完全相同。
+
+1. 複製 `templates/rosters_template.csv` → `rosters.csv`，每位球員一列：
+   - `team_name`：隊名（對戰表要用一模一樣的寫法）
+   - `yahoo_name`：Yahoo 上顯示的球員名字（英文）
+   - `status`：選填，長期傷兵填 `INJ`（不列入本週預測）
+   - `position`：選填
+2. 複製 `templates/matchups_template.csv` → `matchups.csv`，每組對戰一列：
+   `week, start, end, team_a, team_b`（日期格式 `2026-12-14`）。整季填一次即可。
+3. 執行：
+
+```bash
+python main.py --rosters rosters.csv --matchups matchups.csv            # 自動挑今天所在的週
+python main.py --rosters rosters.csv --matchups matchups.csv --week 9   # 指定週次
+```
+
+也可以把名單放在 Google 試算表給全聯盟一起維護：「檔案 → 共用 → 發布到網路 → 選該分頁 → CSV」，
+把產生的網址直接當成 `--rosters`／`--matchups` 的值。
 
 `oauth2.json`、`credentials.json` 已列入 `.gitignore`，請勿上傳。

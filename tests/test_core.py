@@ -133,3 +133,51 @@ def test_TC12_trend_role_cut_vs_cold_shooting():
 def test_TC13_first_tab_is_matchup():
     frames = build_report(load_fixture_raw())
     assert list(frames)[0] == "本週對戰預測"      # 訪談發現四：第一頁就看到本週幾比幾
+
+
+# ---------- F1 備援：人工維護的名單與對戰表（Yahoo API 審核期間使用） ----------
+from datetime import date                                                # noqa: E402
+from hhp_club import manual_source                                       # noqa: E402
+from hhp_club.config import current_nba_season_year                     # noqa: E402
+
+ROSTERS_CSV = "﻿team_name,yahoo_name,status\n黑黑胖隊, Marko Petrovic ,\n黑黑胖隊,Nicolas Avery,inj\n測試隊B,Jalen Brooks,\n,,\n"
+MATCHUPS_CSV = ("week,start,end,team_a,team_b\n"
+                "8,2026-12-07,2026-12-13,黑黑胖隊,測試隊B\n"
+                "9,2026-12-14,2026-12-20,黑黑胖隊,測試隊B\n")
+
+
+def test_TC18_manual_rosters_same_shape_as_yahoo(tmp_path):
+    p = tmp_path / "rosters.csv"
+    p.write_text(ROSTERS_CSV, encoding="utf-8")
+    r = manual_source.load_rosters(str(p))
+    assert list(r.columns) == ["team_key", "team_name", "yahoo_name", "status", "position"]
+    assert len(r) == 3                                   # 空白列略過
+    assert r.loc[0, "yahoo_name"] == "Marko Petrovic"    # 前後空白去掉、BOM 不影響欄名
+    assert r.loc[1, "status"] == "INJ"                   # 小寫 inj 也能排除傷兵
+
+
+def test_TC19_manual_matchups_pick_current_week(tmp_path):
+    p = tmp_path / "matchups.csv"
+    p.write_text(MATCHUPS_CSV, encoding="utf-8")
+    week, start, end, pairs = manual_source.load_matchups(str(p), today=date(2026, 12, 15))
+    assert (week, str(start), str(end)) == (9, "2026-12-14", "2026-12-20")
+    assert pairs == [("黑黑胖隊", "測試隊B")]
+    assert manual_source.load_matchups(str(p), week=8)[0] == 8
+    with pytest.raises(manual_source.ManualDataError):
+        manual_source.load_matchups(str(p), today=date(2027, 3, 1))   # 不在任何一週
+
+
+def test_TC20_manual_bad_input_raises(tmp_path):
+    bad = tmp_path / "bad.csv"
+    bad.write_text("隊伍,球員\nA,B\n", encoding="utf-8")
+    with pytest.raises(manual_source.ManualDataError, match="缺少欄位"):
+        manual_source.load_rosters(str(bad))
+    rosters = pd.DataFrame({"team_name": ["黑黑胖隊"]})
+    with pytest.raises(manual_source.ManualDataError, match="測試隊X"):
+        manual_source.check_teams(rosters, [("黑黑胖隊", "測試隊X")])  # 隊名打錯要報錯，不能當成 0 人
+
+
+def test_TC21_season_year_follows_date():
+    assert current_nba_season_year(date(2026, 12, 13)) == 2027       # 2026-27 賽季
+    assert current_nba_season_year(date(2027, 3, 1)) == 2027
+    assert current_nba_season_year(date(2027, 10, 1)) == 2028
