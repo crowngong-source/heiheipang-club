@@ -27,6 +27,8 @@ class Settings:
     # NBA 賽季以「結束年份」表示：2026-27 賽季 = 2027。
     # 沒設定環境變數時依今天日期自動判斷，避免換季後還在抓上一季的數據
     nba_season_year: int = field(default_factory=_season_year_from_env)
+    # NBA 數據來源：bbref = Basketball-Reference（預設；NBA 官網常封鎖雲端主機）、nba = nba_api
+    stats_source: str = os.getenv("STATS_SOURCE", "bbref")
     # Google Sheets
     google_credentials: str = os.getenv("GOOGLE_CREDENTIALS_FILE", "credentials.json")
     spreadsheet_name: str = os.getenv("SPREADSHEET_NAME", "黑黑胖俱樂部")

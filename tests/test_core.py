@@ -204,3 +204,80 @@ def test_TC23_league_data_files_consistent():
         _, _, _, pairs = manual_source.load_matchups(os.path.join(root, "matchups.csv"), week=int(w))
         manual_source.check_teams(rosters, pairs)
         assert sorted(t for p in pairs for t in p) == sorted(teams)
+
+
+# ---------- F1 Basketball-Reference 解析（模擬網頁；新舊兩種欄位代號都要能讀） ----------
+from hhp_club import bbref_client                                        # noqa: E402
+
+_INDEX_HTML = """<table id="per_game_stats"><tbody>
+<tr><td data-stat="name_display"><a href="/players/j/jokicni01.html">Nikola Jokić</a></td></tr>
+<tr><td data-stat="name_display"><a href="/players/a/alexani01.html">Nickeil Alexander-Walker</a></td></tr>
+<tr><td data-stat="name_display"><a href="/players/a/alexani01.html">Nickeil Alexander-Walker</a></td></tr>
+</tbody></table>"""
+
+_LOG_NEW = """<table id="player_game_log_reg"><tbody>
+<tr><td data-stat="date">2026-12-10</td><td data-stat="team_name_abbr">BRK</td><td data-stat="game_location">@</td>
+<td data-stat="opp_name_abbr">PHO</td><td data-stat="mp">34:30</td><td data-stat="fg">10</td><td data-stat="fga">20</td>
+<td data-stat="fg3">2</td><td data-stat="ft">5</td><td data-stat="fta">6</td><td data-stat="trb">8</td><td data-stat="ast">4</td>
+<td data-stat="stl">1</td><td data-stat="blk">0</td><td data-stat="tov">3</td><td data-stat="pts">27</td></tr>
+<tr class="thead"><th>Rk</th></tr>
+<tr><td data-stat="date">2026-12-12</td><td data-stat="team_name_abbr">BRK</td><td data-stat="game_location"></td>
+<td data-stat="opp_name_abbr">CHO</td><td data-stat="reason">Inactive</td></tr>
+</tbody></table>
+<!--<table id="player_game_log_post"><tbody><tr><td data-stat="date">2027-04-20</td><td data-stat="mp">40:00</td>
+<td data-stat="fga">30</td></tr></tbody></table>-->"""
+
+_LOG_OLD = """<!--<table id="pgl_basic"><tbody>
+<tr><td data-stat="date_game">2026-11-01</td><td data-stat="team_id">DEN</td><td data-stat="game_location"></td>
+<td data-stat="opp_id">UTA</td><td data-stat="mp">30</td><td data-stat="fg">5</td><td data-stat="fga">10</td>
+<td data-stat="fg3">1</td><td data-stat="ft">2</td><td data-stat="fta">2</td><td data-stat="trb">12</td><td data-stat="ast">9</td>
+<td data-stat="stl">2</td><td data-stat="blk">1</td><td data-stat="tov">4</td><td data-stat="pts">13</td></tr>
+</tbody></table>-->"""
+
+_SCHED_HTML = """<table id="schedule"><tbody>
+<tr><th data-stat="date_game">Mon, Dec 14, 2026</th>
+<td data-stat="visitor_team_name"><a href="/teams/BRK/2027.html">Brooklyn Nets</a></td>
+<td data-stat="home_team_name"><a href="/teams/DEN/2027.html">Denver Nuggets</a></td></tr>
+<tr class="thead"><th>Date</th></tr>
+<tr><th data-stat="date_game">Tue, Dec 15, 2026</th>
+<td data-stat="visitor_team_name"><a href="/teams/PHO/2027.html">Phoenix Suns</a></td>
+<td data-stat="home_team_name"><a href="/teams/CHO/2027.html">Charlotte Hornets</a></td></tr>
+</tbody></table>"""
+
+
+def test_TC24_bbref_player_index_dedup():
+    players = bbref_client.parse_player_index(_INDEX_HTML)
+    assert players == [{"id": "jokicni01", "full_name": "Nikola Jokić"},
+                       {"id": "alexani01", "full_name": "Nickeil Alexander-Walker"}]   # 被交易的球員只留一筆
+
+
+def test_TC25_bbref_gamelog_new_and_old_layout():
+    new = bbref_client.parse_gamelog(_LOG_NEW)
+    assert len(new) == 1                                  # Inactive、表頭列、季後賽都不算
+    r = new.iloc[0]
+    assert r["MATCHUP"] == "BKN @ PHX"                    # BRK/PHO 轉成 NBA 縮寫
+    assert r["MIN"] == pytest.approx(34.5) and r["FGA"] == 20 and r["TOV"] == 3 and r["PTS"] == 27
+    old = bbref_client.parse_gamelog(_LOG_OLD)            # 舊版：欄位代號不同、表格包在註解裡
+    assert old.iloc[0]["MATCHUP"] == "DEN vs. UTA" and old.iloc[0]["REB"] == 12
+    # 解析結果可以直接交給原本的分析程式
+    avg = analysis.player_averages(new.assign(Player_Name="P"))
+    assert avg.loc[0, "NBA_TEAM"] == "BKN" and avg.loc[0, "FG%"] == pytest.approx(0.5)
+
+
+def test_TC26_bbref_schedule_and_week_games():
+    sched = bbref_client.parse_schedule(_SCHED_HTML)
+    assert sched[["HOME", "AWAY"]].values.tolist() == [["DEN", "BKN"], ["CHA", "PHX"]]
+    games = matchup.games_in_window(sched, "2026-12-14", "2026-12-20")
+    assert games == {"DEN": 1, "CHA": 1, "BKN": 1, "PHX": 1}
+    assert bbref_client._months_between("2027-02-15", "2027-02-28") == ["february"]
+    assert bbref_client._months_between("2026-12-28", "2027-01-03") == ["december", "january"]
+
+
+def test_TC27_bbref_stops_on_429(monkeypatch):
+    class Resp:
+        status_code = 429
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(bbref_client, "MIN_INTERVAL", 0)
+    with pytest.raises(bbref_client.RateLimited):
+        bbref_client._get("https://www.basketball-reference.com/x")

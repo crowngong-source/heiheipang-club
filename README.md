@@ -10,7 +10,8 @@ hhp_club/
   config.py         設定（機密值從環境變數讀取）
   yahoo_client.py   F1 Yahoo 登入、名單、本週對戰
   manual_source.py  F1 備援：從 CSV／Google 試算表讀名單與對戰表（Yahoo API 無法使用時）
-  nba_client.py     F1 NBA 球員清單、逐場數據（含快取與重試）、賽程
+  bbref_client.py   F1 Basketball-Reference 球員清單、逐場數據、賽程（預設數據來源）
+  nba_client.py     F1 NBA 官網（nba_api）球員清單、逐場數據、賽程（--stats nba）
   name_matcher.py   F2 球員名字比對（重音、後綴、手動對照表、待確認清單）
   analysis.py       F3 球員平均、隊伍九大類別、聯盟排名；球員近況判讀
   matchup.py        F4 每週對戰預測
@@ -22,7 +23,7 @@ templates/          人工名單與對戰表的 CSV 範本
 scripts/
   make_fixtures.py  產生離線測試資料（虛構）
   demo_offline.py   不連網，用測試資料跑完整流程
-tests/test_core.py  單元與整合測試（TC01～TC13、TC18～TC21）
+tests/test_core.py  單元與整合測試（TC01～TC13、TC18～TC27）
 ```
 
 ## 安裝
@@ -55,6 +56,13 @@ python main.py --trade "黑黑胖隊|球員A,球員B|球員C"
 
 賽季預設依今天日期自動判斷（10～12 月算下一年結束的賽季，例如 2026/12 → 2026-27），
 需要看別的賽季時再設 `export NBA_SEASON_YEAR=2027`。
+
+## NBA 數據來源
+
+預設從 [Basketball-Reference](https://www.basketball-reference.com) 抓取（NBA 官網常封鎖 Colab 等雲端主機）。
+該網站限制每分鐘最多 20 次請求、超過會封鎖 1 小時，因此程式每 3.5 秒才抓一位球員：
+**第一次執行約 10 分鐘**，之後同一天重跑會使用 `cache/` 的快取。若仍收到 429，程式會停止抓取並用已取得的資料繼續。
+改回 NBA 官網：`python main.py ... --stats nba`。
 
 ## 不用 Yahoo API：人工維護的名單（備援模式）
 
